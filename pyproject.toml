@@ -17,7 +17,7 @@ dependencies = [
     "tree-sitter>=0.25.2,<0.26",
     "tree-sitter-c>=0.24,<0.25",
     "tree-sitter-java>=0.23,<0.24",
-    "tree-sitter-php>=0.25,<0.26",
+    "tree-sitter-php>=0.25.2,<0.26",
 ]
 
 [project.optional-dependencies]
@@ -29,7 +29,7 @@ dev = [
     "mypy>=2.4,<3",
     "pytest>=9.2,<10",
     "pytest-cov>=7.1,<8",
-    "ruff>=0.17.5,<0.18",
+    "ruff>=0.17.6,<0.18",
 ]
 
 [project.scripts]
