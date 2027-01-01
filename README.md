@@ -48,6 +48,22 @@ No repositório inteiro, o rastro analisa as 16.845 funções do `php-src` em 24
 75.712 do `spring-framework` em 22, abaixo de 700 MB de memória, numa máquina padrão do GitHub
 Actions.
 
+### Um achado em código real
+
+Rodado a partir de cada commit de correção de cinco projetos meus, o rastro avisou 23 vezes em
+25.363 comparações. Li os 23, e um era defeito de verdade que ninguém tinha visto. Uma correção de
+novembro na [feira-do-comando](https://github.com/fabriciojunio/feira-do-comando) fez o estoque parar
+de responder 500 quando o item não existe; o serviço de pagamentos tinha a mesma função, com o mesmo
+defeito, e ficou para trás até [01/01/2027](https://github.com/fabriciojunio/feira-do-comando/commit/26f7039).
+Ele apareceu em primeiro entre 618 funções.
+
+O corte do aviso foi escolhido em 30 CWEs da Juliet e conferido em outras 31: acha 19,6% das
+variantes e deixa passar 0,3% das funções sem relação. Ele avisa pouco e com motivo, e por isso
+**ausência de aviso não é ausência de variante**. A medição inteira está em
+[docs/operacao.md](docs/operacao.md).
+
+![Quanto passa do corte de aviso](docs/figuras/fig7-operacao.png)
+
 Detalhe, intervalos e análise por CWE em [docs/resultados.md](docs/resultados.md); método e
 trabalhos relacionados (VUDDY, MVP, MOVERY, V1SCAN, FIRE, PrimeVul) em
 [docs/metodologia.md](docs/metodologia.md).
@@ -63,7 +79,16 @@ pip install --require-hashes --no-deps -r requisitos/dev.txt
 pip install --no-deps -e .
 ```
 
-Procurar variantes de uma falha numa pasta:
+Procurar o que uma correção deixou para trás, a partir do commit dela:
+
+```bash
+rastro correcao a505832 --repositorio ../feira-do-comando --top 5
+```
+
+Cada função que o commit mudou vira uma semente. Com `--sarif rastro.sarif` os avisos saem no formato
+que a aba de segurança do GitHub e os editores leem.
+
+Procurar variantes de uma falha numa pasta, com os arquivos de antes e depois:
 
 ```bash
 rastro variantes --id CVE-2012-1823 --linguagem c \
@@ -95,7 +120,7 @@ ruff check src tests && ruff format --check src tests
 mypy src tests
 ```
 
-111 testes, 99% de cobertura de ramos, mypy estrito. A CI roda isso a cada push, mais gitleaks,
+167 testes, 99% de cobertura de ramos, mypy estrito. A CI roda isso a cada push, mais gitleaks,
 OSV-Scanner e Semgrep, e o experimento completo no PR para produção.
 
 ## Como está organizado
@@ -103,10 +128,10 @@ OSV-Scanner e Semgrep, e o experimento completo no PR para produção.
 ```
 src/rastro/
   dominio/          semente, n-gramas e assinatura da correção (sem dependência externa)
-  aplicacao/        características do par, pontuadores e lista de contornos
-  avaliacao/        métricas, experimento, estatística e casos reais
-  infraestrutura/   tree-sitter (Java, PHP e C), leitura da Juliet e download conferido
-  interfaces/       linha de comando
+  aplicacao/        características do par, pontuadores, contornos, aviso e sementes do commit
+  avaliacao/        métricas, experimento, ponto de operação, estatística e casos reais
+  infraestrutura/   tree-sitter (Java, PHP e C), git, leitura da Juliet e download conferido
+  interfaces/       linha de comando e saída SARIF
 ```
 
 As decisões estão em [docs/adr/](docs/adr/).
@@ -118,10 +143,12 @@ As decisões estão em [docs/adr/](docs/adr/).
 - Comparação por função não vê falha que atravessa métodos. Só os fluxos de 01 a 19 da Juliet
   entram.
 - O modelo é treinado em Java. PHP e C são analisados, mas sem conjunto rotulado no experimento.
+- O aviso pega cópia da falha. Nos dois casos reais, em que a segunda falha veio por outro caminho,
+  ele não dispara; quem mostra o lugar são as listas.
 - Correção incompleta: o ranqueamento rebaixa o lugar do contorno, e ele só aparece na lista de
   contornos.
 - O ganho do modelo na Juliet não se transferiu de forma estável para os dois casos reais.
 
-## Autor
+## Licença e autor
 
-Fabrício Júnio · [GitHub](https://github.com/fabriciojunio)
+[MIT](LICENSE). Fabrício Júnio · [GitHub](https://github.com/fabriciojunio)

@@ -46,6 +46,22 @@ the default for `rastro variantes` is the heuristic.
 On whole repositories, rastro analyses the 16,845 functions of `php-src` in 24 seconds and the
 75,712 of `spring-framework` in 22, under 700 MB of memory, on a standard GitHub Actions runner.
 
+### A finding in real code
+
+Run from every fix commit of five projects of mine, rastro raised 23 warnings in 25,363 comparisons.
+I read all 23, and one was a real defect nobody had seen. A November fix in
+[feira-do-comando](https://github.com/fabriciojunio/feira-do-comando) stopped the stock service from
+answering 500 when an item does not exist; the payments service had the same function, with the same
+defect, and was left behind until
+[January 1, 2027](https://github.com/fabriciojunio/feira-do-comando/commit/26f7039). It came first among
+618 functions.
+
+The warning threshold was chosen on 30 Juliet CWEs and checked on the other 31: it catches 19.6% of the
+variants and lets through 0.3% of unrelated functions. It warns rarely and with reason, so **no warning
+does not mean no variant**. The full measurement is in [docs/operacao.md](docs/operacao.md) (Portuguese).
+
+![How much passes the warning threshold](docs/figuras/fig7-operacao.png)
+
 Details, intervals and per-CWE analysis in [docs/resultados.md](docs/resultados.md); method and
 related work (VUDDY, MVP, MOVERY, V1SCAN, FIRE, PrimeVul) in
 [docs/metodologia.md](docs/metodologia.md). Both are in Portuguese.
@@ -61,7 +77,16 @@ pip install --require-hashes --no-deps -r requisitos/dev.txt
 pip install --no-deps -e .
 ```
 
-Look for variants of a flaw in a folder:
+Look for what a fix left behind, starting from its commit:
+
+```bash
+rastro correcao a505832 --repositorio ../feira-do-comando --top 5
+```
+
+Each function the commit changed becomes a seed. With `--sarif rastro.sarif` the warnings are written in
+the format read by GitHub's security tab and by editors.
+
+Look for variants of a flaw in a folder, given the files before and after the fix:
 
 ```bash
 rastro variantes --id CVE-2012-1823 --linguagem c \
@@ -93,7 +118,7 @@ ruff check src tests && ruff format --check src tests
 mypy src tests
 ```
 
-111 tests, 99% branch coverage, strict mypy. CI runs this on every push, plus gitleaks, OSV-Scanner
+167 tests, 99% branch coverage, strict mypy. CI runs this on every push, plus gitleaks, OSV-Scanner
 and Semgrep, and the full experiment on pull requests to production.
 
 ## Limitations
@@ -103,9 +128,11 @@ and Semgrep, and the full experiment on pull requests to production.
 - Function-level comparison does not see flaws that span methods. Only Juliet flows 01 to 19 are
   used.
 - The model is trained on Java. PHP and C are parsed but have no labelled set in the experiment yet.
+- The warning catches copies of the flaw. In both real cases, where the second flaw came through
+  another path, it does not fire; the lists are what point to the place.
 - Incomplete fixes: ranking demotes the bypass location, which only appears in the bypass list.
 - The model's gain on Juliet did not transfer reliably to the two real cases.
 
-## Author
+## License and author
 
-Fabrício Júnio · [GitHub](https://github.com/fabriciojunio)
+[MIT](LICENSE). Fabrício Júnio · [GitHub](https://github.com/fabriciojunio)
