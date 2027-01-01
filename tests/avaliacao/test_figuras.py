@@ -25,6 +25,15 @@ def _resumo(base: float) -> dict[str, Any]:
     return {"resumo": resumo, "importancia_modelo_completo": importancia}
 
 
+def _operacao() -> dict[str, Any]:
+    def ponto(corte: float) -> dict[str, Any]:
+        taxa = {"media": 1 - corte, "inferior": 0.9 - corte, "superior": 1.1 - corte}
+        return {"corte": corte, "variantes": taxa, "corrigidos": taxa, "outros": taxa}
+
+    curva = [ponto(i / 10) for i in range(1, 9)]
+    return {"medidas": {"regra_de_aviso": {"na_escolha": ponto(0.6), "curva_completa": curva}}}
+
+
 @pytest.fixture
 def dados(tmp_path: Path) -> Path:
     pasta = tmp_path / "dados"
@@ -38,6 +47,7 @@ def dados(tmp_path: Path) -> Path:
         (pasta / f"juliet-{escopo}-n{n}-resumo.json").write_text(
             json.dumps(_resumo(base)), encoding="utf-8"
         )
+    (pasta / "operacao.json").write_text(json.dumps(_operacao()), encoding="utf-8")
     return pasta
 
 
@@ -46,7 +56,7 @@ def test_numero_usa_virgula_decimal() -> None:
     assert numero(36.4, 1) == "36,4"
 
 
-def test_gera_as_seis_figuras_com_png_svg_e_csv(dados: Path, tmp_path: Path) -> None:
+def test_gera_as_sete_figuras_com_png_svg_e_csv(dados: Path, tmp_path: Path) -> None:
     saida = tmp_path / "figuras"
     arquivos = gerar_figuras(dados, saida)
     nomes = {a.name for a in arquivos}
@@ -57,11 +67,12 @@ def test_gera_as_seis_figuras_com_png_svg_e_csv(dados: Path, tmp_path: Path) -> 
         "fig4-importancia",
         "fig5-escopos",
         "fig6-funcionamento",
+        "fig7-operacao",
     ):
         assert f"{figura}.png" in nomes
         assert f"{figura}.svg" in nomes
         assert (saida / f"{figura}.png").read_bytes().startswith(PNG)
-    assert len([a for a in arquivos if a.suffix == ".csv"]) == 5
+    assert len([a for a in arquivos if a.suffix == ".csv"]) == 6
 
 
 def test_csv_traz_os_valores_dos_dados(dados: Path, tmp_path: Path) -> None:

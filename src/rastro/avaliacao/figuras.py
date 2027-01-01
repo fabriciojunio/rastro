@@ -63,7 +63,10 @@ class DadosAusentes(FileNotFoundError):
 
 
 def _ler(pasta: Path, escopo: str, ngrama: int) -> dict[str, Any]:
-    arquivo = pasta / f"juliet-{escopo}-n{ngrama}-resumo.json"
+    return _ler_arquivo(pasta / f"juliet-{escopo}-n{ngrama}-resumo.json")
+
+
+def _ler_arquivo(arquivo: Path) -> dict[str, Any]:
     if not arquivo.is_file():
         raise DadosAusentes(f"falta {arquivo}")
     dados: dict[str, Any] = json.loads(arquivo.read_text(encoding="utf-8"))
@@ -343,10 +346,81 @@ def figura_funcionamento(saida: Path) -> list[Path]:
     return _salvar(figura, saida, "fig6-funcionamento")
 
 
+def _por_cento(valor: float, _posicao: int) -> str:
+    return f"{valor:.0%}"
+
+
+def figura_operacao(dados: dict[str, Any], saida: Path) -> list[Path]:
+    """O que passa do corte de aviso: variantes, e funções sem relação com a falha."""
+    medida = dados["medidas"]["regra_de_aviso"]
+    curva, escolhido = medida["curva_completa"], medida["na_escolha"]["corte"]
+    cortes = [p["corte"] for p in curva]
+    figura, eixo = _nova()
+    for classe, rotulo, cor in (
+        ("variantes", "Variantes achadas", SERIE[0]),
+        ("outros", "Sem relação com a falha", SERIE[1]),
+    ):
+        medias = [p[classe]["media"] for p in curva]
+        eixo.fill_between(
+            cortes,
+            [p[classe]["inferior"] for p in curva],
+            [p[classe]["superior"] for p in curva],
+            color=cor,
+            alpha=0.15,
+            linewidth=0,
+        )
+        eixo.plot(cortes, medias, color=cor, linewidth=2)
+        # O nome fica ao lado da linha: quem lê não depende da cor.
+        meio = len(cortes) // 3
+        eixo.annotate(
+            rotulo,
+            (cortes[meio], medias[meio]),
+            xytext=(8, 10),
+            textcoords="offset points",
+            fontsize=9,
+            color=TEXTO,
+        )
+    eixo.axvline(escolhido, color=TEXTO_SECUNDARIO, linewidth=1, linestyle="--")
+    eixo.text(
+        escolhido + 0.01,
+        0.97,
+        f"corte usado: {numero(escolhido, 2)}",
+        transform=eixo.get_xaxis_transform(),
+        va="top",
+        fontsize=9,
+        color=TEXTO_SECUNDARIO,
+    )
+    eixo.set_ylim(0, None)
+    eixo.yaxis.set_major_formatter(FuncFormatter(_por_cento))
+    eixo.set_xlabel("Semelhança mínima com a falha", color=TEXTO_SECUNDARIO)
+    _titulo(eixo, "Quanto passa do corte de aviso (Juliet, 61 CWEs, IC 95%)")
+    linhas: list[Linha] = [
+        (
+            f"{p['corte']:.2f}",
+            *(
+                f"{p[classe][lado]:.4f}"
+                for classe in ("variantes", "corrigidos", "outros")
+                for lado in ("media", "inferior", "superior")
+            ),
+        )
+        for p in curva
+    ]
+    cabecalho = ["corte"] + [
+        f"{classe}_{lado}"
+        for classe in ("variantes", "corrigidos", "outros")
+        for lado in ("media", "ic95_inferior", "ic95_superior")
+    ]
+    return [
+        *_salvar(figura, saida, "fig7-operacao"),
+        _csv(saida, "fig7-operacao", cabecalho, linhas),
+    ]
+
+
 def gerar_figuras(dados: Path, saida: Path) -> list[Path]:
     cwe = _ler(dados, "cwe", 3)
     por_n = {n: _ler(dados, "cwe", n) for n in (2, 3, 4)}
     familia = _ler(dados, "familia", 3)
+    operacao = _ler_arquivo(dados / "operacao.json")
     saida.mkdir(parents=True, exist_ok=True)
     return [
         *figura_ap(cwe, saida),
@@ -355,6 +429,7 @@ def gerar_figuras(dados: Path, saida: Path) -> list[Path]:
         *figura_importancia(cwe, saida),
         *figura_escopos(familia, cwe, saida),
         *figura_funcionamento(saida),
+        *figura_operacao(operacao, saida),
     ]
 
 
