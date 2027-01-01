@@ -7,7 +7,7 @@ from pathlib import Path
 _BLOCO = 1024 * 1024
 # O NIST SARD responde 403 ao agente padrão do Python. Um agente que diz quem
 # está baixando é aceito, e é o educado de qualquer forma.
-AGENTE = "rastro/0.1 (+https://github.com/fabriciojunio/rastro)"
+AGENTE = "rastro/1.0 (+https://github.com/fabriciojunio/rastro)"
 
 
 class ErroDeUso(Exception):

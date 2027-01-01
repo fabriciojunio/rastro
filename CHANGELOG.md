@@ -6,8 +6,18 @@ Mudanças relevantes do rastro. Formato baseado em
 
 ## [Não lançado]
 
+## [1.0.0] - 2027-01-01
+
+Primeira versão publicada.
+
 ### Adicionado
 
+- Comando `correcao`: as sementes saem do commit que corrigiu a falha, uma por função mudada.
+- Saída em SARIF 2.1.0, com `--sarif`, para a aba de segurança do GitHub e para editores.
+- Regra de aviso, com o corte escolhido em metade das CWEs da Juliet e conferido na outra metade.
+- Comando `corte`, que refaz essa medição, e a figura do ponto de operação.
+- Medição em cinco projetos reais, com um defeito encontrado e corrigido.
+- Licença MIT.
 - Análise de código com tree-sitter para Java, PHP e C, com tokens abstraídos no estilo do VUDDY.
 - Assinatura da correção: o que a correção removeu e o que acrescentou.
 - Nove características do par semente e candidato, três baselines e o modelo de gradient boosting.
