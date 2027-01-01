@@ -47,3 +47,9 @@ def criar_juliet(tmp_path: Path) -> tuple[Path, str]:
 def juliet(tmp_path: Path) -> tuple[Path, str]:
     """Zip sintético no formato da Juliet e o SHA-256 dele."""
     return criar_juliet(tmp_path)
+
+
+@pytest.fixture(scope="session")
+def juliet_da_sessao(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """O mesmo zip, criado uma vez só para os testes que apenas leem."""
+    return criar_juliet(tmp_path_factory.mktemp("juliet"))[0]

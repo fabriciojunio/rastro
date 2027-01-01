@@ -15,7 +15,7 @@ python -m venv .venv
 . .venv/bin/activate            # no Windows: .venv\Scripts\activate
 pip install --require-hashes --no-deps -r requisitos/dev.txt
 pip install --no-deps -e .
-pytest                          # 126 testes, cobertura acima de 80% exigida
+pytest                          # 167 testes, cobertura acima de 80% exigida
 ```
 
 ## RQ1 e RQ2: Juliet

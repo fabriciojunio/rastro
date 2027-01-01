@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rastro.aplicacao.aviso import merece_aviso
 from rastro.aplicacao.caracteristicas import analisar_candidato, analisar_semente
 from rastro.aplicacao.contornos import candidatos_a_contorno
 from rastro.aplicacao.pontuadores import Pontuador
@@ -178,4 +179,5 @@ def avaliar_caso(
         "posicao": posicoes,
         "na_lista_de_contornos": {e: e in contornos for e in caso.funcoes_esperadas},
         "contornos": contornos,
+        "receberia_aviso": {e: merece_aviso(analisada, candidatos[i]) for e, i in indices.items()},
     }
