@@ -4,6 +4,8 @@
 vulnerável e o corrigido) e uma pasta de código, e lista as funções mais
 parecidas com a falha e menos parecidas com a correção.
 
+``rastro correcao``: a mesma busca a partir do commit que corrigiu a falha.
+
 ``rastro experimento``: o experimento do TCC sobre a Juliet Java 1.3.
 """
 
@@ -14,12 +16,20 @@ import statistics
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from rastro import __version__
-from rastro.aplicacao.caracteristicas import NOMES, analisar_candidato, analisar_semente
-from rastro.aplicacao.contornos import candidatos_a_contorno
+from rastro.aplicacao.aviso import SEMELHANCA_MINIMA, semelhanca_de_aviso
+from rastro.aplicacao.caracteristicas import (
+    NOMES,
+    CandidatoAnalisado,
+    analisar_candidato,
+    analisar_semente,
+)
+from rastro.aplicacao.contornos import CandidatoAContorno, candidatos_a_contorno
+from rastro.aplicacao.correcao import sementes_da_correcao
 from rastro.aplicacao.pontuadores import (
     CARACTERISTICAS_SEM_CORRECAO,
     CloneExato,
@@ -40,10 +50,14 @@ from rastro.avaliacao.experimento import (
     validacao_cruzada,
 )
 from rastro.avaliacao.metricas import Rotulo
+from rastro.avaliacao.operacao import medir_operacao
 from rastro.dominio.modelos import Funcao, Linguagem, Semente, SementeInvalida
 from rastro.infraestrutura.arvore import AnalisadorDeCodigo
 from rastro.infraestrutura.download import ErroDeUso, baixar, conferir_hash
 from rastro.infraestrutura.juliet import SHA256_JULIET_JAVA_1_3, URL_JULIET_JAVA_1_3, ler_casos
+from rastro.infraestrutura.repositorio import Repositorio
+from rastro.interfaces.sarif import Achado
+from rastro.interfaces.sarif import relatorio as relatorio_sarif
 
 EXTENSOES = {
     Linguagem.JAVA: (".java",),
@@ -104,6 +118,113 @@ def _trecho_da_semente(
     raise ErroDeUso(f"a função {funcao} não está em {caminho}")
 
 
+@dataclass(frozen=True, slots=True)
+class Busca:
+    """O resultado de procurar uma semente num conjunto de funções."""
+
+    semente: str
+    ranking: list[tuple[CandidatoAnalisado, float]]
+    contornos: list[CandidatoAContorno]
+    avisos: list[tuple[CandidatoAnalisado, float]]
+
+
+def _buscar(
+    semente: Semente,
+    candidatos: Sequence[CandidatoAnalisado],
+    pontuador: Pontuador,
+    analisador: AnalisadorDeCodigo,
+    top: int,
+) -> Busca:
+    analisada = analisar_semente(semente, analisador)
+    notas = pontuador.pontuar(analisada, candidatos)
+    ordem = sorted(range(len(candidatos)), key=lambda i: (-notas[i], candidatos[i].funcao.caminho))
+    avisos = [(c, semelhanca_de_aviso(analisada, c)) for c in candidatos]
+    return Busca(
+        semente=semente.identificador,
+        ranking=[(candidatos[i], notas[i]) for i in ordem[:top]],
+        contornos=candidatos_a_contorno(analisada, candidatos)[:top],
+        avisos=sorted(
+            (a for a in avisos if a[1] >= SEMELHANCA_MINIMA),
+            key=lambda a: (-a[1], a[0].funcao.caminho, a[0].funcao.linha),
+        ),
+    )
+
+
+def _em_json(busca: Busca) -> dict[str, Any]:
+    return {
+        "candidatos": [
+            {
+                "posicao": posicao,
+                "nota": round(nota, 4),
+                "arquivo": c.funcao.caminho,
+                "linha": c.funcao.linha,
+                "funcao": c.funcao.nome,
+            }
+            for posicao, (c, nota) in enumerate(busca.ranking, start=1)
+        ],
+        "contornos": [
+            {
+                "arquivo": c.candidato.funcao.caminho,
+                "linha": c.candidato.funcao.linha,
+                "funcao": c.candidato.funcao.nome,
+                "semelhanca_com_o_corrigido": round(c.semelhanca, 4),
+                "correcao_presente": round(c.correcao_presente, 4),
+            }
+            for c in busca.contornos
+        ],
+        "avisos": [
+            {
+                "arquivo": c.funcao.caminho,
+                "linha": c.funcao.linha,
+                "funcao": c.funcao.nome,
+                "semelhanca": round(semelhanca, 4),
+            }
+            for c, semelhanca in busca.avisos
+        ],
+    }
+
+
+def _imprimir_busca(busca: Busca) -> None:
+    avisados = {id(c) for c, _ in busca.avisos}
+    for posicao, (c, nota) in enumerate(busca.ranking, start=1):
+        marca = "  <- muito parecida com a falha" if id(c) in avisados else ""
+        print(
+            f"{posicao:>3}. {nota:>7.4f}  {c.funcao.caminho}:{c.funcao.linha}  "
+            f"{c.funcao.nome}{marca}"
+        )
+    if busca.contornos:
+        print()
+        print("Receberam a correção; confira se há contorno:")
+        for contorno in busca.contornos:
+            funcao = contorno.candidato.funcao
+            print(f"     {funcao.caminho}:{funcao.linha}  {funcao.nome}")
+
+
+def _gravar_sarif(destino: Path, buscas: Sequence[Busca]) -> None:
+    achados = [
+        achado
+        for busca in buscas
+        for achado in (
+            *(Achado(busca.semente, c.funcao, s, False) for c, s in busca.avisos),
+            *(
+                Achado(busca.semente, c.candidato.funcao, c.semelhanca, True)
+                for c in busca.contornos
+            ),
+        )
+    ]
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(
+        json.dumps(relatorio_sarif([b.semente for b in buscas], achados), ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _pontuador(argumentos: argparse.Namespace, analisador: AnalisadorDeCodigo) -> Pontuador:
+    if argumentos.treinar_com:
+        return _modelo_treinado(Path(argumentos.treinar_com), argumentos.sha256, analisador)
+    return JaccardMenosCorrecao()
+
+
 def comando_variantes(argumentos: argparse.Namespace) -> int:
     linguagem = Linguagem(argumentos.linguagem)
     analisador = AnalisadorDeCodigo()
@@ -116,53 +237,103 @@ def comando_variantes(argumentos: argparse.Namespace) -> int:
     except SementeInvalida as erro:
         raise ErroDeUso(str(erro)) from erro
     funcoes = _funcoes_do_alvo(Path(argumentos.alvo), linguagem, analisador)
-    pontuador: Pontuador = JaccardMenosCorrecao()
-    if argumentos.treinar_com:
-        pontuador = _modelo_treinado(Path(argumentos.treinar_com), argumentos.sha256, analisador)
-    analisada = analisar_semente(semente, analisador)
+    pontuador = _pontuador(argumentos, analisador)
     candidatos = [analisar_candidato(f, analisador) for f in funcoes]
-    notas = pontuador.pontuar(analisada, candidatos)
-    ordem = sorted(range(len(candidatos)), key=lambda i: (-notas[i], candidatos[i].funcao.caminho))
-    resultado = [
-        {
-            "posicao": posicao,
-            "nota": round(notas[i], 4),
-            "arquivo": candidatos[i].funcao.caminho,
-            "linha": candidatos[i].funcao.linha,
-            "funcao": candidatos[i].funcao.nome,
-        }
-        for posicao, i in enumerate(ordem[: argumentos.top], start=1)
-    ]
-    contornos = [
-        {
-            "arquivo": c.candidato.funcao.caminho,
-            "linha": c.candidato.funcao.linha,
-            "funcao": c.candidato.funcao.nome,
-            "semelhanca_com_o_corrigido": round(c.semelhanca, 4),
-            "correcao_presente": round(c.correcao_presente, 4),
-        }
-        for c in candidatos_a_contorno(analisada, candidatos)[: argumentos.top]
-    ]
+    busca = _buscar(semente, candidatos, pontuador, analisador, argumentos.top)
+    if argumentos.sarif:
+        _gravar_sarif(Path(argumentos.sarif), [busca])
     if argumentos.json:
-        saida = {
-            "pontuador": pontuador.nome,
-            "funcoes_analisadas": len(funcoes),
-            "candidatos": resultado,
-            "contornos": contornos,
-        }
+        saida = {"pontuador": pontuador.nome, "funcoes_analisadas": len(funcoes), **_em_json(busca)}
         print(json.dumps(saida, ensure_ascii=False))
     else:
         print(f"{len(funcoes)} funções analisadas com {pontuador.nome}.")
-        for item in resultado:
-            print(
-                f"{item['posicao']:>3}. {item['nota']:>7.4f}  "
-                f"{item['arquivo']}:{item['linha']}  {item['funcao']}"
+        _imprimir_busca(busca)
+    return 0
+
+
+def _linguagem_do_arquivo(caminho: str) -> Linguagem | None:
+    sufixo = Path(caminho).suffix.lower()
+    return next((ling for ling, sufixos in EXTENSOES.items() if sufixo in sufixos), None)
+
+
+def comando_correcao(argumentos: argparse.Namespace) -> int:
+    """As sementes saem do próprio commit: cada função que ele mudou é uma."""
+    repositorio = Repositorio(Path(argumentos.repositorio))
+    commit = repositorio.resolver(argumentos.commit)
+    analisador = AnalisadorDeCodigo()
+    sementes: list[Semente] = []
+    for caminho in repositorio.arquivos_alterados(commit):
+        linguagem = _linguagem_do_arquivo(caminho)
+        if linguagem is None:
+            continue
+        antes, depois = repositorio.antes_e_depois(commit, caminho)
+        if max(len(antes), len(depois)) > TAMANHO_MAXIMO_DE_ARQUIVO:
+            continue
+        sementes.extend(
+            sementes_da_correcao(
+                f"{argumentos.id or commit[:12]}:{caminho}",
+                analisador.funcoes(antes, linguagem, caminho),
+                analisador.funcoes(depois, linguagem, caminho),
             )
-        if contornos:
-            print()
-            print("Receberam a correção; confira se há contorno:")
-            for item in contornos:
-                print(f"     {item['arquivo']}:{item['linha']}  {item['funcao']}")
+        )
+    if not sementes:
+        raise ErroDeUso("o commit não muda nenhuma função de Java, PHP ou C")
+    pontuador = _pontuador(argumentos, analisador)
+    alvo = Path(argumentos.alvo or argumentos.repositorio)
+    candidatos = {
+        linguagem: [
+            analisar_candidato(f, analisador) for f in _funcoes_do_alvo(alvo, linguagem, analisador)
+        ]
+        for linguagem in {s.linguagem for s in sementes}
+    }
+    buscas = [
+        _buscar(s, candidatos[s.linguagem], pontuador, analisador, argumentos.top) for s in sementes
+    ]
+    analisadas = sum(len(c) for c in candidatos.values())
+    if argumentos.sarif:
+        _gravar_sarif(Path(argumentos.sarif), buscas)
+    if argumentos.json:
+        saida = {
+            "commit": commit,
+            "pontuador": pontuador.nome,
+            "funcoes_analisadas": analisadas,
+            "sementes": [{"semente": b.semente, **_em_json(b)} for b in buscas],
+        }
+        print(json.dumps(saida, ensure_ascii=False))
+        return 0
+    print(
+        f"{len(sementes)} funções mudadas em {commit[:12]}; "
+        f"{analisadas} funções analisadas com {pontuador.nome}."
+    )
+    for busca in buscas:
+        print()
+        print(busca.semente)
+        _imprimir_busca(busca)
+    return 0
+
+
+def comando_corte(argumentos: argparse.Namespace) -> int:
+    juliet = Path(argumentos.juliet)
+    if not juliet.is_file():
+        raise ErroDeUso(f"{juliet} não existe; rode antes: rastro experimento --baixar")
+    conferir_hash(juliet, argumentos.sha256)
+    analisador = AnalisadorDeCodigo()
+    tarefas = montar_tarefas(
+        list(ler_casos(juliet, analisador)), analisador, ConfiguracaoDasTarefas(escopo=Escopo.CWE)
+    )
+    relatorio = medir_operacao(tarefas)
+    saida = Path(argumentos.saida)
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    saida.write_text(json.dumps(relatorio, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for nome, medida in relatorio["medidas"].items():
+        ponto = medida["na_conferencia"]
+        if ponto is None:
+            print(f"{nome}: nenhum corte cabe no alarme aceito")
+            continue
+        print(
+            f"{nome}: corte {ponto['corte']:.2f}, acha {ponto['variantes']['media']:.1%} das "
+            f"variantes e passa {ponto['outros']['media']:.1%} dos sem relação"
+        )
     return 0
 
 
@@ -261,6 +432,8 @@ def comando_caso(argumentos: argparse.Namespace) -> int:
             print(f"  {nome:<24} {funcao} na posição {posicao} de {total}")
     for funcao, esta in resultado["na_lista_de_contornos"].items():
         print(f"  {funcao} na lista de onde procurar contorno: {'sim' if esta else 'não'}")
+    for funcao, avisa in resultado["receberia_aviso"].items():
+        print(f"  {funcao} passaria do corte de aviso: {'sim' if avisa else 'não'}")
     return 0
 
 
@@ -271,6 +444,16 @@ def _imprimir_resumo(relatorio: dict[str, Any]) -> None:
     print(f"{'pontuador':<22}" + "".join(f"{c:>15}" for c in colunas))
     for nome, metricas in relatorio["resumo"].items():
         print(f"{nome:<22}" + "".join(f"{metricas[c]['media']:>15.3f}" for c in colunas))
+
+
+def _opcoes_de_busca(comando: argparse.ArgumentParser) -> None:
+    comando.add_argument("--top", type=int, default=20)
+    comando.add_argument("--json", action="store_true", help="saída em JSON")
+    comando.add_argument("--sarif", help="grava também os avisos em SARIF 2.1.0 neste arquivo")
+    comando.add_argument(
+        "--treinar-com", help="zip da Juliet Java 1.3 para treinar o modelo antes de ranquear"
+    )
+    comando.add_argument("--sha256", default=SHA256_JULIET_JAVA_1_3)
 
 
 def montar_analisador_de_argumentos() -> argparse.ArgumentParser:
@@ -293,13 +476,24 @@ def montar_analisador_de_argumentos() -> argparse.ArgumentParser:
     variantes.add_argument(
         "--linguagem", choices=[ling.value for ling in Linguagem], default="java"
     )
-    variantes.add_argument("--top", type=int, default=20)
-    variantes.add_argument("--json", action="store_true", help="saída em JSON")
-    variantes.add_argument(
-        "--treinar-com", help="zip da Juliet Java 1.3 para treinar o modelo antes de ranquear"
-    )
-    variantes.add_argument("--sha256", default=SHA256_JULIET_JAVA_1_3)
+    _opcoes_de_busca(variantes)
     variantes.set_defaults(funcao=comando_variantes)
+
+    correcao = sub.add_parser(
+        "correcao", help="procura variantes das funções que um commit corrigiu"
+    )
+    correcao.add_argument("commit", help="o commit da correção")
+    correcao.add_argument("--repositorio", default=".", help="pasta do repositório (padrão: esta)")
+    correcao.add_argument("--alvo", help="pasta com o código a analisar (padrão: o repositório)")
+    correcao.add_argument("--id", help="identificador da falha, ex. CVE-2024-4577")
+    _opcoes_de_busca(correcao)
+    correcao.set_defaults(funcao=comando_correcao)
+
+    corte = sub.add_parser("corte", help="mede a semelhança mínima usada nos avisos")
+    corte.add_argument("--juliet", default="dados/juliet-java-1.3.zip")
+    corte.add_argument("--sha256", default=SHA256_JULIET_JAVA_1_3)
+    corte.add_argument("--saida", default="resultados/operacao.json")
+    corte.set_defaults(funcao=comando_corte)
 
     experimento = sub.add_parser("experimento", help="roda o experimento sobre a Juliet")
     experimento.add_argument("--juliet", default="dados/juliet-java-1.3.zip")
