@@ -79,6 +79,7 @@ def test_caso_mostra_a_posicao_e_o_contorno(caso: CasoReal, tmp_path: Path) -> N
     assert resultado["posicao"]["clone_exato"] == {"main": 3}
     assert resultado["na_lista_de_contornos"] == {"main": True}
     assert resultado["contornos"] == ["main"]
+    assert resultado["receberia_aviso"] == {"main": False}
 
 
 def test_arquivo_alterado_e_recusado(caso: CasoReal, tmp_path: Path) -> None:
